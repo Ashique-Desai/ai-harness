@@ -20,9 +20,11 @@ Build a tool that reads the WhatsApp messages a construction company already sen
 
 **Engineering principle:** use plain code wherever plain code works, and the model only for what's left. Parsing the chat export, pairing in/out times and adding up hours are code. Understanding a messy message is the model's job.
 
+**Data principle:** every figure traces back to the messages it came from. Wages, disputes and RA bills all depend on being able to show the source.
+
 **In scope:** WhatsApp export parser, LLM client, structured extraction with validation and retries, SQLite storage, evals, tracing, a CLI, a review step for uncertain records, and later an agent loop with tools, photos and voice notes.
 
-**Out of scope for now:** live WhatsApp integration, web UI, user accounts, deployment, fine-tuning. Work from manually exported chats until the extraction has proven useful.
+**Out of scope for now:** live WhatsApp integration, web UI, user accounts, deployment, fine-tuning. Work from manually exported chats until the extraction has proven useful. The data model below is built so live intake and billing can be added later without schema changes.
 
 ---
 
@@ -78,6 +80,7 @@ sitediary/
 │   │   └── evals.py            # runner + scorers
 │   ├── whatsapp.py             # export parser (no LLM)
 │   ├── store.py                # SQLite schema + helpers
+│   ├── people.py               # people + sites, name/phone resolution (no LLM)
 │   ├── attendance.py           # classify, extract, pair, report
 │   ├── materials.py            # Phase 6
 │   ├── diary.py                # Phase 7
@@ -102,7 +105,8 @@ flowchart LR
     DB --> CL[Classify message<br/>attendance / material /<br/>progress / issue / other]
     CL --> EXT[Extract<br/>schema + validate + repair]
     EXT <--> LLM[Local model<br/>via Ollama]
-    EXT --> RULES[Rules in code<br/>pair in/out, hours, flags]
+    EXT --> RULES[Rules in code<br/>resolve people + sites,<br/>pair in/out, hours, flags]
+    PS[(SQLite<br/>people + sites)] --> RULES
     RULES --> REC[(SQLite<br/>records)]
     REC --> REV[Review queue<br/>uncertain records]
     REC --> OUT[Reports<br/>attendance sheet,<br/>daily summary]
@@ -154,17 +158,46 @@ for step in range(max_steps):
 
 ### Data model
 
+**Times:** store every timestamp in IST with the timezone attached (`Asia/Kolkata`), never as a naive datetime. Exports have no timezone in them; attach it in the parser.
+
 ```python
 # Produced by the parser, no LLM involved
 class ChatMessage(BaseModel):
-    id: str
-    group: str                      # usually one group per site
-    sender: str
-    sent_at: datetime               # WhatsApp's own timestamp
+    id: str                         # stable: hash(group + sender + sent_at + text hash), NOT the export line number
+    source: Literal["export", "live"]
+    group: str                      # the WhatsApp group name
+    sender: str                     # phone number if the export shows it, else display name
+    sender_person_id: str | None    # resolved by code from the people table
+    sent_at: datetime               # WhatsApp's own timestamp, IST, timezone-aware
     kind: Literal["text", "image", "audio", "other", "system"]
     text: str | None
     media_path: str | None
+```
 
+The stable id means the same message gets the same id whether it arrives from an export or, later, from live intake. Re-importing an overlapping export, or a live message that later shows up in an export, never creates a duplicate.
+
+```python
+# People and sites: plain tables, maintained by hand and through the review step
+class Person(BaseModel):
+    id: str
+    name: str
+    aliases: list[str]              # spellings seen in messages: "Ramesh", "ramesh bhai", "रमेश"
+    phone: str | None               # None for workers without a phone, punched in by a supervisor
+    trade: str | None               # mason, carpenter, helper, supervisor, ...
+    active: bool
+
+class Site(BaseModel):
+    id: str
+    name: str
+    aliases: list[str]
+
+class GroupSite(BaseModel):         # many-to-many: one site can have several groups,
+    group: str                      # one group can cover several sites
+    site_id: str
+    is_default: bool                # the site to assume when a message doesn't name one
+```
+
+```python
 # Step 1 of the LLM work: what is this message about?
 class MessageLabel(BaseModel):
     category: Literal["attendance", "material", "progress", "issue", "other"]
@@ -173,24 +206,46 @@ class MessageLabel(BaseModel):
 class PunchEvent(BaseModel):
     event: Literal["in", "out"]
     stated_time: time | None        # the time written in the message, if any
-    person: str | None              # only if the message names someone other than the sender
+    person: str | None              # name as written, only if the message names someone other than the sender
+    site: str | None                # only if the message names a site
 
 class PunchExtraction(BaseModel):
     events: list[PunchEvent]        # one message can contain both in and out
+```
 
-# Built by code from PunchEvents + message metadata
-class AttendanceDay(BaseModel):
-    person: str
-    site: str
+The model returns names and sites as written. Code resolves them to `person_id` and `site_id` using the aliases. A name that matches no one, or more than one person, goes to the review queue, and the confirmed spelling is added as an alias.
+
+```python
+# One generic table for everything derived from messages
+class Record(BaseModel):
+    id: str
+    type: Literal["attendance_day", "material_receipt", "progress", "issue"]
+    site_id: str | None
+    person_id: str | None
     date: date
+    payload: dict                   # type-specific fields, validated by that type's Pydantic model
+    source_message_ids: list[str]   # always filled: every figure points back to its messages
+    model: str | None               # None if produced by code alone
+    prompt_version: str | None
+    run_id: str | None
+    review_status: Literal["auto", "needs_review", "confirmed", "corrected", "rejected"]
+    flags: list[str]
+    # Billing hooks, nullable until Phase 7 / Later
+    boq_item_id: str | None
+    location: str | None            # block / floor / area, e.g. "B-wing, 3rd floor, slab"
+    quantity: float | None
+    unit: str | None
+
+# Payload for type="attendance_day", built by code from PunchEvents + message metadata
+class AttendanceDay(BaseModel):
     time_in: time | None
     time_out: time | None
     hours: float | None
-    flags: list[str]                # see below
-    source_message_ids: list[str]
 ```
 
-**Flags set by code:** `missing_out`, `missing_in`, `duplicate_punch`, `stated_time_differs_from_sent_time` (e.g. the message says 9:00 but was sent at 10:40), `edited_or_deleted`, `extraction_needed_repair`. Flagged days go to the review queue instead of straight into the sheet.
+New record types (materials, progress, issues, BOQ items) add a payload model, not a table. `boq_item_id`, `location`, `quantity` and `unit` sit on the record itself so that progress and materials can be summed per BOQ item later, which is what links the site diary to billing.
+
+**Flags set by code:** `missing_out`, `missing_in`, `duplicate_punch`, `stated_time_differs_from_sent_time` (e.g. the message says 9:00 but was sent at 10:40), `edited_or_deleted`, `extraction_needed_repair`, `unknown_person`, `ambiguous_person`, `unknown_site`. Flagged records go to the review queue instead of straight into the sheet.
 
 Never ask the model for something code already knows. Sender, date and message time come from the export. The model only reads the message body.
 
@@ -206,11 +261,12 @@ Each phase is roughly a weekend, some more. Don't move on until "done when" is t
 - [x] Create the repo with the layout above and a `.gitignore`
 - [ ] Get a chat export **with media** from one site group, about a month long
 - [ ] Ask your brother: why didn't the software he tried fit? What happens to attendance messages today, who adds them up, how long does it take, are there disputes?
+- [ ] Ask your brother for a list of workers (name, phone if any, trade) and sites, and which groups cover which sites. Note who gets punched in by someone else
 - **Done when:** `uv run pytest` passes, Ollama answers, and the export is in `data/`.
 
 ### Phase 1: LLM client + tracing (weekend 1)
 
-- [ ] `LLMClient` protocol and `OllamaClient` (`/api/chat`, `num_ctx`, temperature, no streaming)
+- [x] `LLMClient` protocol and `OllamaClient` (`/api/chat`, `num_ctx`, temperature, no streaming)
 - [ ] JSONL tracer on every call
 - [ ] `sitediary chat "<prompt>"` CLI command
 - **Done when:** you can chat from the CLI and read a clean trace of each call.
@@ -222,16 +278,18 @@ No LLM in this phase.
 
 - [ ] Parse the export into `ChatMessage` rows. Write the parser against your actual file: the line format differs between Android and iPhone and by phone language settings
 - [ ] Handle multi-line messages, system messages, deleted messages, and media references (match them to the files in the export)
-- [ ] SQLite tables: `messages`, `records`, `runs`
-- [ ] `sitediary ingest <export-folder>`; make it safe to run twice on overlapping exports
-- [ ] Unit tests with a small anonymized sample
-- **Done when:** every message in the export is a row with the right sender, time and kind, and the count matches the chat.
-- **Learn:** how messy the real data is. Read a few hundred messages yourself and note the patterns: languages, Roman-script Hindi, abbreviations, how in/out times are written.
+- [ ] Stable message ids from group + sender + timestamp + text hash; `source = "export"`; timestamps in IST, timezone-aware
+- [ ] SQLite tables: `messages`, `people`, `sites`, `group_sites`, `records`, `runs`
+- [ ] Load people and sites from your brother's list (a CSV is fine); resolve each message's sender to a `person_id` by phone or alias
+- [ ] `sitediary ingest <export-folder>`; make it safe to run twice on overlapping exports (the stable id makes this an upsert)
+- [ ] Unit tests with a small anonymized sample, including a re-import of an overlapping export
+- **Done when:** every message in the export is a row with the right sender, time and kind, the count matches the chat, and importing the same export twice changes nothing.
+- **Learn:** how messy the real data is. Read a few hundred messages yourself and note the patterns: languages, Roman-script Hindi, abbreviations, how in/out times are written, how names are spelled.
 
 ### Phase 3: Extraction + evals (weekend 2–3)
 
 - [ ] Hand-label about 100 messages with their category, and about 50 attendance messages with the expected `PunchExtraction`. This is your gold set; commit it (anonymized if the repo is ever shared)
-- [ ] `extract()` with schema-constrained output and the repair loop
+- [x] `extract()` with schema-constrained output and the repair loop
 - [ ] Eval runner and scorers: category accuracy, per-field match for events, validity rate, retries
 - [ ] `sitediary eval attendance --model X --prompt v1`
 - [ ] Try a regex baseline for obvious patterns ("in 9:05", "out 6pm") and compare it with the model
@@ -241,10 +299,11 @@ No LLM in this phase.
 
 ### Phase 4: Attendance, end to end (weekend 3–4)
 
-- [ ] Pipeline: classify → extract → pair in/out per person per day (code) → hours → flags
-- [ ] Review queue: `sitediary review` shows flagged days with the original messages; you confirm or correct
-- [ ] Save corrections as new gold examples
-- [ ] `sitediary attendance --month 2026-10` writes an Excel sheet: one row per person per day, plus monthly totals
+- [ ] Pipeline: classify → extract → resolve person and site (code) → pair in/out per person per day (code) → hours → flags
+- [ ] Save each day as a `records` row of type `attendance_day`, with source message ids, model, prompt version and review status
+- [ ] Review queue: `sitediary review` shows flagged records with the original messages; you confirm or correct, including picking the right person for unknown or ambiguous names
+- [ ] Save corrections as new gold examples, and confirmed name spellings as aliases
+- [ ] `sitediary attendance --month 2026-10` writes an Excel sheet: one row per person per day, plus monthly totals, with trade
 - [ ] Give the sheet to your brother and compare it with how attendance was actually tallied that month
 - **Done when:** your brother has looked at a real month's sheet and told you what's wrong or missing.
 - **Learn:** human review as part of the system, and what a real user actually cares about.
@@ -254,7 +313,7 @@ No LLM in this phase.
 The first place a real agent is useful: the owner asks questions in plain language.
 
 - [ ] `@tool` decorator that builds a JSON schema from type hints and docstring; registry with argument validation
-- [ ] Tools: `query_attendance(person, site, from_date, to_date)`, `list_people(site)`, `search_messages(text, from_date, to_date)`, `get_messages(ids)`
+- [ ] Tools: `query_attendance(person, site, from_date, to_date)`, `list_people(site, trade)`, `list_sites()`, `search_messages(text, from_date, to_date)`, `get_messages(ids)`, `get_record_sources(record_id)`
 - [ ] Agent loop with max steps, tool errors returned as text, full tracing
 - [ ] Fallback for models with weak tool calling: ask for `{"tool": ..., "args": ...}` through `extract()`
 - [ ] `sitediary ask "How many days did Ramesh work at the Baner site in October?"`
@@ -264,7 +323,8 @@ The first place a real agent is useful: the owner asks questions in plain langua
 
 ### Phase 6: Materials received (weekends 6–7)
 
-- [ ] Extract from text messages: material, quantity, unit, supplier, date
+- [ ] Extract from text messages: material, quantity, unit, supplier, date, and location if mentioned
+- [ ] Store as `records` of type `material_receipt`, with `quantity`, `unit` and `location` on the record; leave `boq_item_id` empty for now
 - [ ] Add a vision model for photos of delivery notes and materials; link each photo to nearby text from the same sender
 - [ ] Gold set of 30–50 examples; evals per field
 - [ ] Materials log per site, with the photo as evidence
@@ -274,7 +334,8 @@ The first place a real agent is useful: the owner asks questions in plain langua
 ### Phase 7: Voice notes and the daily diary (weekends 8–9)
 
 - [ ] Transcribe voice notes; measure transcription quality on 20 notes you check by ear
-- [ ] Extract progress and issues from transcripts and text
+- [ ] Extract progress and issues from transcripts and text. For progress, extract location (block/floor/area), quantity and unit where stated
+- [ ] Store as `records` of type `progress` and `issue`; fill `boq_item_id` only once a BOQ has been imported (see Later)
 - [ ] Daily summary per site: work done, attendance, materials in, issues, with links back to messages
 - **Done when:** your brother reads a week of daily summaries and finds them accurate enough to rely on.
 - **Learn:** speech-to-text on Indian languages, chaining steps without compounding errors.
@@ -288,9 +349,12 @@ The first place a real agent is useful: the owner asks questions in plain langua
 
 ### Later
 
-- Live WhatsApp intake instead of manual exports
+- **Live WhatsApp intake** instead of manual exports. Live messages come in with `source = "live"` and the same stable ids, so a later export of the same chat matches them instead of duplicating them. Keep the export importer for backfill and for groups that aren't connected
+- **BOQ and RA billing:** import the BOQ as records (or a small `boq_items` table), link progress records to BOQ items, and draft RA bill quantities per item and period, each figure with its source messages
+- **Escalation:** alert the owner when an issue stays open, attendance or materials look off, or a site goes quiet
 - A simple web view for your brother
 - Material used vs. work done (leakage checks), delay tracking
+- Productivity per trade and per person, from attendance plus progress quantities
 - A second contractor as a test of whether this generalizes
 
 ---
@@ -310,15 +374,18 @@ The first place a real agent is useful: the owner asks questions in plain langua
 - Expect Hindi or a regional language in Roman script, mixed with English, with inconsistent spelling. Put real examples in the prompt.
 - Times are written many ways: "9", "9.05", "905", "9 baje", "6pm". Normalize in code after extraction.
 - The written time and the sent time can disagree. Keep both.
+- Store all times in IST with the timezone attached. Naive datetimes cause off-by-a-day bugs the moment anything runs in UTC.
+- The same worker shows up under several spellings, and some workers have no phone. Resolve names through the `people` table and its aliases, never by string match on the fly.
 - People forget to punch out, punch twice, or correct themselves in a follow-up message. Rules and the review queue handle these, not the model.
 - Wages depend on this output. Anything uncertain goes to review; nothing uncertain goes silently into the sheet.
 
 **Engineering**
 
 - Don't add a framework until you've felt the problem it solves.
-- Version prompts and record the version in every trace.
+- Version prompts and record the version in every trace and every record.
 - Cache model responses by (model, prompt version, input) during development.
 - Keep raw exports untouched; always reprocess instead of editing records by hand outside the review step.
+- Message ids come from message content, never from the export's line order.
 
 **Working with an AI coding assistant in VS Code**
 
@@ -352,16 +419,3 @@ Still a good second project on the same core: earnings call transcripts into a t
 - [ ] Phase 6: Materials received
 - [ ] Phase 7: Voice notes and daily diary
 - [ ] Phase 8: Replay and cascade
-
----
-
-## Changes from version 1
-
-- Site diary chosen as the use case; attendance is the first feature.
-- Real data from the start: the WhatsApp export arrives in Phase 0 and replaces the toy examples.
-- Evals moved from Phase 5 to Phase 3, alongside the first extraction.
-- A working attendance sheet now comes at Phase 4 instead of Phase 7.
-- The agent loop moved after the first feature and got a concrete job: answering the owner's questions over the database.
-- Added: deterministic parser, regex baseline, review queue, flags, privacy notes.
-- Cascade no longer escalates on the model's self-reported confidence.
-- Setup fix: `uv init --package` so the `src/` layout works.
