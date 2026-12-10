@@ -268,7 +268,7 @@ Each phase is roughly a weekend, some more. Don't move on until "done when" is t
 
 - [x] `LLMClient` protocol and `OllamaClient` (`/api/chat`, `num_ctx`, temperature, no streaming)
 - [x] JSONL tracer on every call
-- [ ] `sitediary chat "<prompt>"` CLI command
+- [x] `sitediary chat "<prompt>"` CLI command
 - **Done when:** you can chat from the CLI and read a clean trace of each call.
 - **Learn:** message formats, tokens, context windows, speed on your hardware.
 
@@ -411,7 +411,7 @@ Still a good second project on the same core: earnings call transcripts into a t
 ## 7. Progress checklist
 
 - [ ] Phase 0: Setup and data
-- [ ] Phase 1: LLM client + tracing
+- [x] Phase 1: LLM client + tracing
 - [ ] Phase 2: WhatsApp parser + storage
 - [ ] Phase 3: Extraction + evals
 - [ ] Phase 4: Attendance end to end, shown to brother
