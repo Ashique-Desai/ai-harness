@@ -16,6 +16,7 @@
 `data/`, `traces/` and `*.db` contain real names, phone numbers and photos.
 
 - Never commit them, and never send their contents to any external service.
+- The exception is `traces/examples/`: traces of runs on made-up or anonymized input only. It is committed to show what traces look like (the repo is public). Before adding a trace there, check it contains no real names, numbers or message text. Traces from real data never go there.
 - Read files in `data/` only when the task needs it, for example to learn the export format, and read as little as you need.
 - Never copy real names, phone numbers or message text into code, tests, prompts, gold sets or commit messages. Anonymize first: fake names, fake numbers, fake site names.
 

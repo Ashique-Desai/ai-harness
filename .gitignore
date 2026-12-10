@@ -11,7 +11,12 @@ wheels/
 
 # Private data: real names, phone numbers, photos. Never commit.
 data/
-traces/
+# Traces from real data stay local. traces/examples/ holds traces of runs on
+# made-up or anonymized messages and IS committed, to show what traces look like.
+# (`traces/*` rather than `traces/`: git can't un-ignore a folder inside an
+# ignored folder, but it can un-ignore one of the folder's entries.)
+traces/*
+!traces/examples/
 *.db
 *.sqlite
 *.sqlite3

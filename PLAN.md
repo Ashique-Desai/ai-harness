@@ -88,11 +88,11 @@ sitediary/
 ├── prompts/                    # versioned: attendance_v1.md, ...
 ├── evals/datasets/             # hand-labelled gold examples
 ├── data/                       # raw exports (never commit)
-├── traces/                     # never commit
+├── traces/                     # never commit, except traces/examples/ (anonymized runs only)
 └── tests/
 ```
 
-**Privacy:** the exports contain real names, phone numbers and photos. Keep `data/`, `traces/` and the database out of git, and keep everything on your machine. Your brother should tell his supervisors what the data is being used for.
+**Privacy:** the exports contain real names, phone numbers and photos. Keep `data/`, `traces/` and the database out of git, and keep everything on your machine. The one exception is `traces/examples/`: traces of runs on made-up or anonymized messages, committed to show what a trace looks like. Your brother should tell his supervisors what the data is being used for.
 
 ---
 
@@ -267,7 +267,7 @@ Each phase is roughly a weekend, some more. Don't move on until "done when" is t
 ### Phase 1: LLM client + tracing (weekend 1)
 
 - [x] `LLMClient` protocol and `OllamaClient` (`/api/chat`, `num_ctx`, temperature, no streaming)
-- [ ] JSONL tracer on every call
+- [x] JSONL tracer on every call
 - [ ] `sitediary chat "<prompt>"` CLI command
 - **Done when:** you can chat from the CLI and read a clean trace of each call.
 - **Learn:** message formats, tokens, context windows, speed on your hardware.
