@@ -25,7 +25,7 @@
 - **No frameworks** for LLMs or agents (LangChain, LlamaIndex, smolagents, PydanticAI, ...). The point is to build them from first principles.
 - **Use code wherever code works:** parsing, pairing in/out punches, hours, name resolution, flags. The model only reads message bodies. Never ask it for something code already knows (sender, date, sent time).
 - **Times are in IST and timezone-aware** (`Asia/Kolkata`). Never use naive datetimes. The parser attaches the timezone.
-- **Message ids are stable:** a hash of group + sender + sent_at + text hash, never the export line number. Ingest is an upsert.
+- **Message ids are stable:** a hash of group + sender + sent_at + kind + text hash + occurrence number `n` (for identical messages in the same minute), never the export line number. Ingest is an upsert.
 - **Names and sites are resolved through the `people` / `sites` tables and their aliases,** never by on-the-fly string matching. Unknown or ambiguous names get flagged and go to review.
 - **Every record keeps its `source_message_ids`,** plus its model, prompt version and run id.
 - **Prompts are versioned files** in `prompts/` (`attendance_v1.md`, ...). Record the version in every trace and every record.

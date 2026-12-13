@@ -163,18 +163,19 @@ for step in range(max_steps):
 ```python
 # Produced by the parser, no LLM involved
 class ChatMessage(BaseModel):
-    id: str                         # stable: hash(group + sender + sent_at + text hash), NOT the export line number
+    id: str                         # stable: hash(group + sender + sent_at + kind + text hash + n), NOT the export line number
     source: Literal["export", "live"]
     group: str                      # the WhatsApp group name
     sender: str                     # phone number if the export shows it, else display name
     sender_person_id: str | None    # resolved by code from the people table
     sent_at: datetime               # WhatsApp's own timestamp, IST, timezone-aware
     kind: Literal["text", "image", "audio", "other", "system"]
-    text: str | None
+    status: Literal["normal", "edited", "deleted"]
+    text: str | None                # visible text without WhatsApp's markers; caption for media; None if deleted
     media_path: str | None
 ```
 
-The stable id means the same message gets the same id whether it arrives from an export or, later, from live intake. Re-importing an overlapping export, or a live message that later shows up in an export, never creates a duplicate.
+`n` counts earlier identical messages (same sender, minute, kind and text), so two "in" messages sent in the same minute get different ids instead of merging. The stable id means the same message gets the same id whether it arrives from an export or, later, from live intake. Re-importing an overlapping export, or a live message that later shows up in an export, never creates a duplicate.
 
 ```python
 # People and sites: plain tables, maintained by hand and through the review step
@@ -276,9 +277,9 @@ Each phase is roughly a weekend, some more. Don't move on until "done when" is t
 
 No LLM in this phase.
 
-- [ ] Parse the export into `ChatMessage` rows. Write the parser against your actual file: the line format differs between Android and iPhone and by phone language settings
-- [ ] Handle multi-line messages, system messages, deleted messages, and media references (match them to the files in the export)
-- [ ] Stable message ids from group + sender + timestamp + text hash; `source = "export"`; timestamps in IST, timezone-aware
+- [x] Parse the export into `ChatMessage` rows. Write the parser against your actual file: the line format differs between Android and iPhone and by phone language settings
+- [x] Handle multi-line messages, system messages, deleted messages, and media references (match them to the files in the export)
+- [x] Stable message ids from group + sender + timestamp + kind + text hash + occurrence number; `source = "export"`; timestamps in IST, timezone-aware
 - [ ] SQLite tables: `messages`, `people`, `sites`, `group_sites`, `records`, `runs`
 - [ ] Load people and sites from your brother's list (a CSV is fine); resolve each message's sender to a `person_id` by phone or alias
 - [ ] `sitediary ingest <export-folder>`; make it safe to run twice on overlapping exports (the stable id makes this an upsert)
