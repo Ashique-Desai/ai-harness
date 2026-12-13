@@ -353,6 +353,7 @@ The first place a real agent is useful: the owner asks questions in plain langua
 - **Live WhatsApp intake** instead of manual exports. Live messages come in with `source = "live"` and the same stable ids, so a later export of the same chat matches them instead of duplicating them. Keep the export importer for backfill and for groups that aren't connected
 - **BOQ and RA billing:** import the BOQ as records (or a small `boq_items` table), link progress records to BOQ items, and draft RA bill quantities per item and period, each figure with its source messages
 - **Escalation:** alert the owner when an issue stays open, attendance or materials look off, or a site goes quiet
+- **Semantic search, only if evals show the need:** add it when the Phase 5 questions or the Phase 7 progress and issue searches fail because keyword search misses messages worded differently ("seepage", "leakage", "paani aa raha hai"). Try SQLite FTS5 first, then local embeddings from an Ollama embedding model stored in SQLite (`sqlite-vec`, or plain vectors and a loop at this scale). No separate vector database. The same embeddings could also pick the most similar gold examples as few-shot examples in Phase 3. Never use it for name resolution or for counting: those stay in SQL and the `people` aliases
 - A simple web view for your brother
 - Material used vs. work done (leakage checks), delay tracking
 - Productivity per trade and per person, from attendance plus progress quantities
