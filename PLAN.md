@@ -260,9 +260,9 @@ Each phase is roughly a weekend, some more. Don't move on until "done when" is t
 
 - [x] Install uv, Ollama, VS Code extensions; pull two models
 - [x] Create the repo with the layout above and a `.gitignore`
-- [ ] Get a chat export **with media** from one site group, about a month long
-- [ ] Ask your brother: why didn't the software he tried fit? What happens to attendance messages today, who adds them up, how long does it take, are there disputes?
-- [ ] Ask your brother for a list of workers (name, phone if any, trade) and sites, and which groups cover which sites. Note who gets punched in by someone else
+- [x] Get a chat export **with media** from one site group, about a month long
+- [x] Ask your brother: why didn't the software he tried fit? What happens to attendance messages today, who adds them up, how long does it take, are there disputes?
+- [x] Ask your brother for a list of workers (name, phone if any, trade) and sites, and which groups cover which sites. Note who gets punched in by someone else
 - **Done when:** `uv run pytest` passes, Ollama answers, and the export is in `data/`.
 
 ### Phase 1: LLM client + tracing (weekend 1)
@@ -280,7 +280,7 @@ No LLM in this phase.
 - [x] Parse the export into `ChatMessage` rows. Write the parser against your actual file: the line format differs between Android and iPhone and by phone language settings
 - [x] Handle multi-line messages, system messages, deleted messages, and media references (match them to the files in the export)
 - [x] Stable message ids from group + sender + timestamp + kind + text hash + occurrence number; `source = "export"`; timestamps in IST, timezone-aware
-- [ ] SQLite tables: `messages`, `people`, `sites`, `group_sites`, `records`, `runs`
+- [x] SQLite tables: `messages`, `people`, `sites`, `group_sites`, `records`, `runs`
 - [ ] Load people and sites from your brother's list (a CSV is fine); resolve each message's sender to a `person_id` by phone or alias
 - [ ] `sitediary ingest <export-folder>`; make it safe to run twice on overlapping exports (the stable id makes this an upsert)
 - [ ] Unit tests with a small anonymized sample, including a re-import of an overlapping export
